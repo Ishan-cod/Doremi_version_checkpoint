@@ -12,9 +12,7 @@ The architecture has four major stages:
 
 Eve provides the agent orchestration, subagents, workflows, human questions, channels, schedules, skills, model configuration, and sandbox capabilities. Doremi implements the source collectors, correlation logic, validation, release assessment, and packaging.
 
-```mermaid
-flowchart TB
-   
+```mermaid   
 flowchart TB
     subgraph INTERFACE["EVE — User Interaction"]
         WEB["Web Chat"]
