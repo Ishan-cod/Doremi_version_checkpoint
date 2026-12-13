@@ -8,7 +8,7 @@ export async function collectSlackChannel({
   since,
   until,
   maxPages = 5,
-  maxThreadRoots = 5,
+  maxThreadRoots = 10,
 }: {
   channelName: string;
   since: string;

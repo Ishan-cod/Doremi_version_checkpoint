@@ -151,6 +151,7 @@ export function normalizeReleaseEvidence(
   };
 
   const byKind: Record<EvidenceKind, number> = {
+    release: 0,
     pull_request: 0,
     commit: 0,
     issue: 0,

@@ -4,6 +4,7 @@ export type EvidenceSource =
     | "ticket_tracker";
 
 export type EvidenceKind =
+    | "release"
     | "pull_request"
     | "commit"
     | "issue"
@@ -25,6 +26,7 @@ export interface EvidenceTimestamps {
     mergedAt: string | null;
     authoredAt: string | null;
     committedAt: string | null;
+    publishedAt?: string | null;
 }
 
 export interface EvidenceLifecycle {
@@ -99,6 +101,7 @@ export interface NormalizedEvidenceBundle {
         pullRequests: number;
         commits: number;
         issues: number;
+        releases: number;
     };
 
     collection: {

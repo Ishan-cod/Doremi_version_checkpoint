@@ -143,21 +143,71 @@ const InputSchema = z.object({
     }
 );
 
-const ANALYSIS_BATCH_SIZE = 1;
-const MAX_ANALYSIS_UNITS = 15;
-const MAX_ANALYSIS_PROMPT_CHARS = 3_000;
+const ANALYSIS_BATCH_SIZE = Number(process.env.ANALYSIS_BATCH_SIZE) || 4;
+const MAX_ANALYSIS_UNITS = Number(process.env.MAX_ANALYSIS_UNITS) || 20;
+const MAX_ANALYSIS_PROMPT_CHARS = Number(process.env.MAX_ANALYSIS_PROMPT_CHARS) || 24_000;
+const MAX_CORRELATION_CANDIDATES = Number(process.env.MAX_CORRELATION_CANDIDATES) || 20;
+
+const HIGH_SIGNAL_EVIDENCE_TERMS = [
+    "pro", "plan", "plan_limited", "beta", "beta_limited", "rollback",
+    "roll back", "rolled back", "rolled-back", "revert", "reverted",
+    "reverting", "flag", "moved", "menu", "action", "shipped", "live",
+    "deployed", "breaking", "customer",
+];
+const HIGH_SIGNAL_EVIDENCE_PATTERN = /(?:^|[^a-z0-9])(?:pro|plan(?:[-_ ]limited)?|beta(?:[-_ ]limited)?|rollback|roll[-_ ]?back|revert(?:ed|ing)?|flag|moved|menu|action|shipped|live|deployed|breaking|customer)(?=$|[^a-z0-9])/i;
+
+function evidenceTextPriority(value: unknown): number {
+    const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
+    return HIGH_SIGNAL_EVIDENCE_TERMS.reduce(
+        (score, term) => {
+            const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            return score + (new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, "i").test(text) ? 1 : 0);
+        },
+        0
+    );
+}
+
+function prioritizeHighSignalText(value: string, maxLength: number): string {
+    if (value.length <= maxLength) return value;
+    const parts = value.split(/(?<=\n)|(?<=[.!?])\s+/).filter(Boolean);
+    const ranked = parts
+        .map((part, index) => ({
+            part,
+            index,
+            priority: evidenceTextPriority(part),
+        }))
+        .sort((a, b) => b.priority - a.priority || a.index - b.index);
+    let result = "";
+    for (const { part } of ranked) {
+        const separator = result ? " " : "";
+        const remaining = maxLength - result.length - separator.length;
+        if (remaining <= 0) break;
+        let candidate = part;
+        if (candidate.length > remaining) {
+            if (!HIGH_SIGNAL_EVIDENCE_PATTERN.test(candidate)) continue;
+            const signalIndex = candidate.search(HIGH_SIGNAL_EVIDENCE_PATTERN);
+            const context = Math.min(120, Math.floor(remaining / 4));
+            const start = Math.max(0, signalIndex - context);
+            candidate = candidate.slice(start, start + remaining);
+        }
+        result += separator + candidate;
+    }
+    if (result.length > 0) return result;
+    return value.slice(0, maxLength);
+}
 
 function compactPromptContent(
     value: unknown,
     budget: { remaining: number }
 ): unknown {
     if (typeof value === "string") {
-        const compact = value.slice(0, budget.remaining);
+        const compact = prioritizeHighSignalText(value, budget.remaining);
         budget.remaining -= compact.length;
         return compact;
     }
     if (Array.isArray(value)) {
-        return value
+        return [...value]
+            .sort((a, b) => evidenceTextPriority(b) - evidenceTextPriority(a))
             .slice(0, 4)
             .map((item) => compactPromptContent(item, budget));
     }
@@ -169,6 +219,7 @@ function compactPromptContent(
         "customerFacing", "isMerged", "messageType", "subtype",
         "comments", "discussionComments", "reviews", "changelog",
         "items", "changes", "files", "fixVersions", "isThreadReply",
+        "releaseEvidence", "tagName", "publishedAt", "prerelease",
     ]);
     return Object.fromEntries(
         Object.entries(value as Record<string, unknown>)
@@ -182,6 +233,42 @@ function buildAnalysisMessage(
     units: AnalysisUnit[],
     compact = false
 ): string {
+    const chooseEvidence = (unit: AnalysisUnit) => {
+        const ranked = unit.evidence
+            .map((record, index) => ({
+                record,
+                index,
+                score:
+                    evidenceTextPriority({
+                        title: record.title,
+                        description: record.description,
+                        labels: record.labels,
+                        content: record.content,
+                    }) * 20 +
+                    (record.kind === "release" ? 1_000 :
+                        record.kind === "ticket" ? 20 :
+                            record.kind === "pull_request" ? 15 :
+                                record.kind === "message" ? 12 : 0),
+            }))
+            .sort((a, b) => b.score - a.score || a.index - b.index);
+        const selected = new Map<string, typeof ranked[number]>();
+        for (const item of ranked) {
+            if (!selected.has(item.record.source)) {
+                selected.set(item.record.source, item);
+            }
+        }
+        const result = [...selected.values()]
+            .sort((a, b) => b.score - a.score || a.index - b.index)
+            .slice(0, 8);
+        for (const item of ranked) {
+            if (result.length >= 8) break;
+            if (!result.some((selectedItem) => selectedItem.record.id === item.record.id)) {
+                result.push(item);
+            }
+        }
+        return result.map((item) => item.record);
+    };
+
     return [
         "Analyze the following product-change evidence units.",
         "",
@@ -192,9 +279,9 @@ function buildAnalysisMessage(
         JSON.stringify({
             units: units.map((unit) => ({
                 ...unit,
-                recordIds: unit.recordIds.slice(0, 4),
-                evidence: unit.evidence.slice(0, 4).map((record) => {
-                    const descriptionBudget = { remaining: compact ? 180 : 350 };
+                recordIds: chooseEvidence(unit).map((record) => record.id),
+                evidence: chooseEvidence(unit).map((record) => {
+                    const descriptionBudget = { remaining: compact ? 500 : 1_200 };
                     const description = record.description
                         ? compactPromptContent(record.description, descriptionBudget)
                         : null;
@@ -206,7 +293,7 @@ function buildAnalysisMessage(
                             scope: record.scope,
                             externalId: record.externalId,
                         }),
-                        title: record.title.slice(0, compact ? 80 : 150),
+                        title: prioritizeHighSignalText(record.title, compact ? 120 : 180),
                         description,
                         providerStatus: record.providerStatus,
                         ...(!compact && {
@@ -214,12 +301,10 @@ function buildAnalysisMessage(
                             timestamps: record.timestamps,
                         }),
                         lifecycle: record.lifecycle,
-                        ...(!compact && {
-                            content: compactPromptContent(
-                                record.content,
-                                { remaining: 350 }
-                            ),
-                        }),
+                        content: compactPromptContent(
+                            record.content,
+                            { remaining: compact ? 320 : 600 }
+                        ),
                     };
                 }),
                 relationships: compact
@@ -485,7 +570,7 @@ export default defineWorkflowTool({
         const candidates = buildCorrelationCandidates(
             records,
             deterministic,
-            15,
+            MAX_CORRELATION_CANDIDATES,
             3
         );
         debugLog("buildCorrelationCandidates.output", candidates);
@@ -538,7 +623,7 @@ export default defineWorkflowTool({
                             outputSchema: SemanticOutputSchema,
                             signal: withTimeout(
                                 ctx.abortSignal,
-                                150_000
+                                180_000
                             ),
                         }
                     );
@@ -604,7 +689,7 @@ export default defineWorkflowTool({
         for (let index = 0; index < analysisUnits.length; index += ANALYSIS_BATCH_SIZE) {
             const batch = analysisUnits.slice(index, index + ANALYSIS_BATCH_SIZE);
             if (
-                batch.length === 2 &&
+                batch.length > 1 &&
                 buildAnalysisMessage(batch).length > MAX_ANALYSIS_PROMPT_CHARS
             ) {
                 initialBatches.push([batch[0]], [batch[1]]);
@@ -734,13 +819,19 @@ export default defineWorkflowTool({
                         label: "Customer release notes",
                         description:
                             "For externally published product updates.",
-                        style: "primary",
                     },
                     {
                         id: "internal",
                         label: "Internal briefing",
                         description:
                             "For internal product and engineering updates.",
+                    },
+                    {
+                        id: "both",
+                        label: "Internal briefing + Customer release notes",
+                        description:
+                            "Prepare the internal briefing first, then customer notes, from one analysis run.",
+                        style: "primary",
                     },
                 ],
             },
@@ -762,19 +853,88 @@ export default defineWorkflowTool({
 
         if (
             audienceAnswer.optionId !== "customer" &&
-            audienceAnswer.optionId !== "internal"
+            audienceAnswer.optionId !== "internal" &&
+            audienceAnswer.optionId !== "both"
         ) {
             throw new Error("Invalid audience selection.");
         }
 
-        const audience: ReleaseAudience =
-            audienceAnswer.optionId;
+        const audienceChoice = audienceAnswer.optionId;
+        const selectedAudiences: ReleaseAudience[] = audienceChoice === "both"
+            ? ["internal", "customer"]
+            : [audienceChoice];
+
+        const commonResultFields = {
+            dateRange: {
+                since: input.since,
+                until: input.until,
+            },
+            totalRecords: records.length,
+            sources: {
+                github: {
+                    status: github.status,
+                    recordCount: github.records.length,
+                    warnings: github.warnings,
+                },
+                slack: {
+                    status: slack.status,
+                    recordCount: slack.records.length,
+                    warnings: slack.warnings,
+                },
+                jira: {
+                    status: jira.status,
+                    recordCount: jira.records.length,
+                    warnings: jira.warnings,
+                },
+            },
+            correlation: {
+                deterministicGroups: deterministic.groups.length,
+                unmatchedRecords: deterministic.unmatchedRecordIds.length,
+                candidatePairs: candidates.length,
+                groups: deterministic.groups.map((group) => ({
+                    id: group.id,
+                    recordCount: group.recordIds.length,
+                    sources: group.sources,
+                    confidence: group.confidence,
+                })),
+                semanticRelated: semanticDecisions.filter(
+                    (item) => item.decision === "related"
+                ).length,
+                semanticUncertain: semanticDecisions.filter(
+                    (item) => item.decision === "uncertain"
+                ).length,
+                semanticNotRelated: semanticDecisions.filter(
+                    (item) => item.decision === "not_related"
+                ).length,
+                semanticWarnings,
+            },
+            analysis: {
+                unitsCreated: analysisUnits.length,
+                totalUnits: analysisResult.totalUnits,
+                omittedUnits: analysisResult.omittedUnits,
+                omittedUnitIds: analysisResult.omittedUnitIds,
+                unitIds: analysisUnits.map((unit) => unit.id),
+                assessments: validatedAssessments,
+                unassessedUnitIds,
+            },
+        };
+
+        type AudienceFlowResult = {
+            status: string;
+            releasePackage?: unknown;
+            exportFiles?: unknown;
+            [key: string]: unknown;
+        };
 
 
 
         // ==========================================
         // HUMAN APPROVAL 2: Select product changes
         // ==========================================
+
+        const runAudienceFlow = async (
+            audience: ReleaseAudience
+        ): Promise<AudienceFlowResult> => {
 
         const assessmentSummary = validatedAssessments
             .map((assessment, index) => [
@@ -808,6 +968,11 @@ export default defineWorkflowTool({
                     "",
                     "Approve items by number (for example: 1, 2) or exact Unit ID.",
                     `You can also enter 'recommended' for items recommended for ${audience}, 'all' to approve every item, or 'none' to approve no changes.`,
+                    ...(audience === "customer"
+                        ? [
+                            "To record PM confirmation of a live release, use 1:live (release only), 1:live:all_users, or 1:live:plan_limited. A live token also approves that item; availability must be explicit when the assessment says unknown. Use only after verifying the current customer release. These confirmations cannot override reverted, rolled-back, internal-only, beta-limited, or excluded changes.",
+                        ]
+                        : []),
                     "",
                     "Only approve changes you have reviewed.",
                 ].join("\n"),
@@ -837,6 +1002,10 @@ export default defineWorkflowTool({
             .split(/[\s,]+/)
             .filter(Boolean);
         const unknownApprovedIds: string[] = [];
+        const humanConfirmations = new Map<string, {
+            humanConfirmedRelease: true;
+            humanConfirmedAvailability?: "all_users" | "plan_limited";
+        }>();
         const audienceRecommendation = audience === "customer"
             ? "customer_notes"
             : "internal_briefing";
@@ -852,6 +1021,35 @@ export default defineWorkflowTool({
                     validatedAssessments
                         .filter((item) => item.recommendation === audienceRecommendation)
                         .forEach((item) => approvedSet.add(item.unitId));
+                } else if (audience === "customer") {
+                    const confirmationMatch = token.match(
+                        /^(.+):live(?::(all_users|plan_limited))?$/i
+                    );
+                    if (confirmationMatch) {
+                        const [, reference, availability] = confirmationMatch;
+                        const assessment = /^\d+$/.test(reference)
+                            ? validatedAssessments[Number(reference) - 1]
+                            : validatedAssessments.find((item) => item.unitId === reference);
+                        if (!assessment) {
+                            unknownApprovedIds.push(token);
+                        } else {
+                            approvedSet.add(assessment.unitId);
+                            humanConfirmations.set(assessment.unitId, {
+                                humanConfirmedRelease: true,
+                                ...(availability
+                                    ? { humanConfirmedAvailability: availability.toLowerCase() as "all_users" | "plan_limited" }
+                                    : {}),
+                            });
+                        }
+                    } else if (/^\d+$/.test(token)) {
+                        const assessment = validatedAssessments[Number(token) - 1];
+                        if (assessment) approvedSet.add(assessment.unitId);
+                        else unknownApprovedIds.push(token);
+                    } else if (validatedAssessments.some((item) => item.unitId === token)) {
+                        approvedSet.add(token);
+                    } else {
+                        unknownApprovedIds.push(token);
+                    }
                 } else if (/^\d+$/.test(token)) {
                     const assessment = validatedAssessments[Number(token) - 1];
                     if (assessment) approvedSet.add(assessment.unitId);
@@ -882,8 +1080,13 @@ export default defineWorkflowTool({
         // DETERMINISTIC PUBLICATION ELIGIBILITY
         // ==========================================
 
+        const audienceAssessments = validatedAssessments.map((assessment) => ({
+            ...assessment,
+            ...(humanConfirmations.get(assessment.unitId) ?? {}),
+        }));
+
         const selection = selectApprovedAssessments({
-            assessments: validatedAssessments,
+            assessments: audienceAssessments,
             approvedUnitIds,
             audience,
         });
@@ -897,6 +1100,8 @@ export default defineWorkflowTool({
 
                 approvedUnitIds,
 
+                humanConfirmations: Object.fromEntries(humanConfirmations),
+
                 excluded: selection.excluded,
 
                 notApprovedUnitIds:
@@ -907,6 +1112,12 @@ export default defineWorkflowTool({
                     : "No approved assessments passed publication eligibility checks.",
             };
         }
+
+        const selectedForWriting = selection.selected.map((assessment) => ({
+            ...assessment,
+            humanConfirmedRelease: assessment.humanConfirmedRelease ?? false,
+            humanConfirmedAvailability: assessment.humanConfirmedAvailability,
+        }));
 
         // ==========================================
         // RELEASE NOTE GENERATION
@@ -923,7 +1134,7 @@ export default defineWorkflowTool({
             "",
             JSON.stringify({
                 audience,
-                assessments: selection.selected,
+                assessments: selectedForWriting,
             }),
         ].join("\n");
 
@@ -959,14 +1170,16 @@ export default defineWorkflowTool({
         );
 
         // Validate that all drafts correspond to approved assessments.
+        const truncationWarnings: string[] = [];
         const validatedDrafts = validateReleaseNoteDrafts(
-            selection.selected,
+            selectedForWriting,
             parsedDrafts.drafts,
-            audience
+            audience,
+            truncationWarnings
         );
 
         const selectedAssessmentMap = new Map(
-            selection.selected.map((assessment) => [
+            selectedForWriting.map((assessment) => [
                 assessment.unitId,
                 assessment,
             ])
@@ -996,6 +1209,8 @@ export default defineWorkflowTool({
                             assessment.implementationStatus,
                         releaseStatus: assessment.releaseStatus,
                         availability: assessment.availability,
+                        humanConfirmedRelease: assessment.humanConfirmedRelease ?? false,
+                        humanConfirmedAvailability: assessment.humanConfirmedAvailability ?? null,
                         customerAction: assessment.customerAction,
                         confidence: assessment.confidence,
                     },
@@ -1008,10 +1223,14 @@ export default defineWorkflowTool({
         let writerWarnings = validateReleaseNoteWarnings(
             parsedDrafts.warnings
         );
+        writerWarnings = [
+            ...writerWarnings,
+            ...validateReleaseNoteWarnings(truncationWarnings),
+        ];
         if (audience === "customer") {
             writerWarnings = [
                 ...writerWarnings,
-                ...checkCustomerDraftSafety(selection.selected, validatedDrafts),
+                ...checkCustomerDraftSafety(selectedForWriting, validatedDrafts),
             ];
         }
 
@@ -1026,7 +1245,8 @@ export default defineWorkflowTool({
 
 
         const buildReviewPrompt = (
-            drafts: typeof finalDrafts
+            drafts: typeof finalDrafts,
+            warnings: string[],
         ) => {
             const summary = drafts.map((draft, index) => {
                 return [
@@ -1034,8 +1254,10 @@ export default defineWorkflowTool({
                     "",
                     draft.body,
                     "",
-                    `Availability: ${draft.metadata.availability}`,
-                    `Release status: ${draft.metadata.releaseStatus}`,
+                    `Availability: ${draft.metadata.availability === "unknown" && draft.metadata.humanConfirmedAvailability
+                        ? `${draft.metadata.humanConfirmedAvailability} (PM confirmed)`
+                        : draft.metadata.availability}`,
+                    `Release status: ${draft.metadata.releaseStatus}${draft.metadata.humanConfirmedRelease ? " (PM confirmed live)" : ""}`,
                     `Customer action: ${draft.metadata.customerAction}`,
                     `Evidence: ${draft.evidenceRecordIds.join(", ")}`,
                 ].join("\n");
@@ -1043,6 +1265,13 @@ export default defineWorkflowTool({
 
             return [
                 `Audience: ${audience}`,
+                ...(warnings.length > 0
+                    ? [
+                        "",
+                        "Warnings to review:",
+                        ...warnings.map((warning) => `- ${warning}`),
+                    ]
+                    : []),
                 "",
                 "Review the following generated release notes:",
                 "",
@@ -1064,7 +1293,7 @@ export default defineWorkflowTool({
             {
                 title: "Final release-note review",
 
-                prompt: buildReviewPrompt(finalDrafts),
+                prompt: buildReviewPrompt(finalDrafts, writerWarnings),
 
                 display: "select",
 
@@ -1153,7 +1382,7 @@ export default defineWorkflowTool({
                         "Only improve the title and body.",
                         "",
                         "Approved assessments:",
-                        JSON.stringify(selection.selected),
+                        JSON.stringify(selectedForWriting),
                         "",
                         "Current drafts:",
                         JSON.stringify(finalDrafts),
@@ -1191,20 +1420,22 @@ export default defineWorkflowTool({
                         revisionResult.data
                     );
 
+                    const revisedTruncationWarnings: string[] = [];
                     const revisedValidated = validateReleaseNoteDrafts(
-                        selection.selected,
+                        selectedForWriting,
                         revisedParsed.drafts,
-                        audience
+                        audience,
+                        revisedTruncationWarnings
                     );
 
                     // Reattach trusted metadata.
                     finalDrafts = makeFinalDrafts(revisedValidated);
 
                     writerWarnings = [
-                        ...writerWarnings,
                         ...validateReleaseNoteWarnings(revisedParsed.warnings),
+                        ...validateReleaseNoteWarnings(revisedTruncationWarnings),
                         ...(audience === "customer"
-                            ? checkCustomerDraftSafety(selection.selected, revisedValidated)
+                            ? checkCustomerDraftSafety(selectedForWriting, revisedValidated)
                             : []),
                     ];
 
@@ -1221,7 +1452,7 @@ export default defineWorkflowTool({
                             prompt: [
                                 "The writer has revised the drafts.",
                                 "",
-                                buildReviewPrompt(finalDrafts),
+                                buildReviewPrompt(finalDrafts, writerWarnings),
                                 "",
                                 "This is the final review. Approve or reject.",
                             ].join("\n"),
@@ -1346,6 +1577,7 @@ export default defineWorkflowTool({
             approval: {
                 audience,
                 approvedUnitIds,
+                humanConfirmations: Object.fromEntries(humanConfirmations),
             },
 
             selection: {
@@ -1355,6 +1587,9 @@ export default defineWorkflowTool({
                     (assessment) => ({
                         unitId: assessment.unitId,
                         title: assessment.changeTitle,
+                        humanConfirmedRelease: assessment.humanConfirmedRelease ?? false,
+                        humanConfirmedAvailability:
+                            assessment.humanConfirmedAvailability ?? null,
                     })
                 ),
 
@@ -1439,7 +1674,45 @@ export default defineWorkflowTool({
             releasePackage,
             exportFiles,
             // NEW: Warnings from the writing agent
-            writerWarnings: writerWarnings
+            writerWarnings,
+        };
+        };
+
+        if (selectedAudiences.length === 1) {
+            return await runAudienceFlow(selectedAudiences[0]);
+        }
+
+        const internalOutcome = await runAudienceFlow("internal");
+        const customerOutcome = await runAudienceFlow("customer");
+        const toAudienceResult = (outcome: AudienceFlowResult) => {
+            const {
+                dateRange: _dateRange,
+                totalRecords: _totalRecords,
+                sources: _sources,
+                correlation: _correlation,
+                analysis: _analysis,
+                releasePackage: _releasePackage,
+                exportFiles: _exportFiles,
+                ...audienceResult
+            } = outcome;
+            return audienceResult;
+        };
+
+        return {
+            status: "audiences_processed",
+            ...commonResultFields,
+            audiences: {
+                internal: toAudienceResult(internalOutcome),
+                customer: toAudienceResult(customerOutcome),
+            },
+            releasePackages: {
+                internal: internalOutcome.releasePackage ?? null,
+                customer: customerOutcome.releasePackage ?? null,
+            },
+            exportFiles: {
+                internal: internalOutcome.exportFiles ?? null,
+                customer: customerOutcome.exportFiles ?? null,
+            },
         };
     },
 });

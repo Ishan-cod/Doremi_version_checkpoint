@@ -41,6 +41,9 @@ For customer-facing drafts:
 - Do not promise behavior unsupported by the assessment.
 - Preserve plan restrictions and beta limitations.
 - Put changes that require customer action first and state the action plainly.
+- Aim for no more than 800 characters in each draft body.
+- When `customerAction === "required"`, explicitly tell customers where the control moved or what action they need to take.
+- Treat `humanConfirmedRelease: true` as PM confirmation that the change is live in production; `humanConfirmedAvailability` supplies PM-confirmed availability only when original `availability` was `unknown`. Never broaden an existing `plan_limited` restriction.
 
 # Internal Audience
 

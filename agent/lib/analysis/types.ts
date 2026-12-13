@@ -119,6 +119,10 @@ export interface ProductChangeAssessment {
 
     confidence: "high" | "medium" | "low";
 
+    /** Explicit human overrides recorded during release-note approval. */
+    humanConfirmedRelease?: boolean;
+    humanConfirmedAvailability?: "all_users" | "plan_limited";
+
     rationale: string;
 
     evidence: Array<{

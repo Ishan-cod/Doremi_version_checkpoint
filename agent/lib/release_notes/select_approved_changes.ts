@@ -30,19 +30,31 @@ function getEligibilityProblems(
     audience: ReleaseAudience
 ): string[] {
     const reasons: string[] = [];
+    const pmConfirmationApplies =
+        assessment.humanConfirmedRelease === true &&
+        ["reported_released", "unknown"].includes(assessment.releaseStatus);
 
     if (assessment.evidence.length === 0) {
         reasons.push("No verified supporting evidence.");
     }
 
-    if (audience === "customer" && assessment.confidence === "low") {
+    if (
+        audience === "customer" &&
+        assessment.confidence === "low" &&
+        !pmConfirmationApplies
+    ) {
         reasons.push(
             "Assessment confidence is too low; human review is required."
         );
     }
 
     if (audience === "customer") {
-        if (assessment.recommendation !== "customer_notes") {
+        if (assessment.recommendation === "exclude") {
+            reasons.push("Assessment is explicitly excluded from publication.");
+        } else if (
+            assessment.recommendation !== "customer_notes" &&
+            !(assessment.recommendation === "hold_for_review" && pmConfirmationApplies)
+        ) {
             reasons.push(
                 "Assessment is not approved for customer-facing notes."
             );
@@ -55,28 +67,38 @@ function getEligibilityProblems(
         }
 
         if (
-            assessment.releaseStatus !== "confirmed_released"
+            assessment.releaseStatus !== "confirmed_released" &&
+            !pmConfirmationApplies
         ) {
             reasons.push(
                 "Release status is not confirmed released."
             );
         }
 
+        const confirmedAvailability =
+            assessment.humanConfirmedAvailability ?? assessment.availability;
+
         if (
-            ![
-                "all_users",
-                "plan_limited",
-            ].includes(assessment.availability)
+            !["all_users", "plan_limited"].includes(confirmedAvailability)
         ) {
             reasons.push("Customer availability is not public or plan-limited.");
         }
 
         if (
-            assessment.implementationStatus === "reverted" ||
-            assessment.releaseStatus === "rolled_back" ||
-            assessment.customerImpact === "internal_only"
+            assessment.availability === "plan_limited" &&
+            assessment.humanConfirmedAvailability === "all_users"
         ) {
-            reasons.push("Reverted, rolled-back, or internal changes cannot be included in customer notes.");
+            reasons.push("PM confirmation cannot widen a plan-limited change to all users.");
+        }
+
+        if (
+            assessment.implementationStatus === "reverted" ||
+            ["rolled_back", "not_released", "limited_rollout"].includes(assessment.releaseStatus) ||
+            assessment.customerImpact === "internal_only" ||
+            assessment.availability === "internal_only" ||
+            assessment.availability === "beta_limited"
+        ) {
+            reasons.push("Reverted, rolled-back, internal-only, or beta-limited changes cannot be included in customer notes.");
         }
     }
 

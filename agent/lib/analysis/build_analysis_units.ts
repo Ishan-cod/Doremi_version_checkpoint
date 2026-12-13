@@ -7,6 +7,7 @@ import type {
 import type {
     EvidenceGroup,
 } from "../correlation/types";
+import { extractReferences } from "../correlation/extract_references";
 
 import type {
     AnalysisUnit,
@@ -25,6 +26,36 @@ interface SemanticDecision {
 }
 
 const MAX_RECORDS_PER_UNIT = 8;
+const HIGH_SIGNAL_RECORD_PATTERN = /(?:^|[^a-z0-9])(?:pro|plan(?:[-_ ]limited)?|beta(?:[-_ ]limited)?|rollback|roll[-_ ]?back|revert(?:ed|ing)?|flag|moved|menu|action|shipped|live|deployed|breaking|customer)(?=$|[^a-z0-9])/i;
+
+function signalPriority(value: unknown): number {
+    const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
+    const matches = text.match(new RegExp(HIGH_SIGNAL_RECORD_PATTERN.source, "gi"));
+    return matches?.length ?? 0;
+}
+
+function prioritizeSignalText(value: string, maxLength: number): string {
+    if (value.length <= maxLength) return value;
+    const parts = value.split(/(?<=\n)|(?<=[.!?])\s+/).filter(Boolean);
+    const ranked = parts
+        .map((part, index) => ({ part, index, priority: signalPriority(part) }))
+        .sort((a, b) => b.priority - a.priority || a.index - b.index);
+    let output = "";
+    for (const { part } of ranked) {
+        const separator = output ? " " : "";
+        const remaining = maxLength - output.length - separator.length;
+        if (remaining <= 0) break;
+        let selected = part;
+        if (selected.length > remaining) {
+            if (!HIGH_SIGNAL_RECORD_PATTERN.test(selected)) continue;
+            const signalIndex = selected.search(HIGH_SIGNAL_RECORD_PATTERN);
+            const start = Math.max(0, signalIndex - Math.min(100, Math.floor(remaining / 4)));
+            selected = selected.slice(start, start + remaining);
+        }
+        output += separator + selected;
+    }
+    return output || value.slice(0, maxLength);
+}
 
 // --------------------------------------------------
 // Utilities
@@ -50,7 +81,7 @@ function compactValue(
     }
 
     if (typeof value === "string") {
-        return value.slice(0, 800);
+        return prioritizeSignalText(value, 800);
     }
 
     if (
@@ -62,7 +93,8 @@ function compactValue(
     }
 
     if (Array.isArray(value)) {
-        const result = value
+        const result = [...value]
+            .sort((a, b) => signalPriority(b) - signalPriority(a))
             .slice(0, 8)
             .map((item) => compactValue(item, depth + 1));
 
@@ -82,19 +114,12 @@ function compactValue(
 
         let count = 0;
 
-        for (const [key, child] of Object.entries(source)) {
-            if (
-                [
-                    "raw",
-                    "patch",
-                    "avatarUrl",
-                    "email",
-                    "blocks",
-                ].includes(key)
-            ) {
-                continue;
-            }
+        const entries = Object.entries(source)
+            .filter(([key]) => !["raw", "patch", "avatarUrl", "email", "blocks"].includes(key))
+            .map(([key, child], index) => ({ key, child, index }))
+            .sort((a, b) => signalPriority(b.child) - signalPriority(a.child) || a.index - b.index);
 
+        for (const { key, child } of entries) {
             if (count >= 20) {
                 break;
             }
@@ -133,7 +158,9 @@ function compactRecord(
         title: record.title,
 
         description:
-            record.description?.slice(0, 2500) ?? null,
+            record.description
+                ? prioritizeSignalText(record.description, 2500)
+                : null,
 
         url: record.url,
 
@@ -160,25 +187,39 @@ function compactRecord(
 function recordPriority(
     record: EvidenceRecord
 ): number {
+    const signalBoost = signalPriority({
+        title: record.title,
+        description: record.description,
+        labels: record.labels,
+        content: record.content,
+    }) * 100;
+    let basePriority: number;
+    if (record.kind === "release") return 60 + signalBoost;
     switch (record.kind) {
         case "ticket":
-            return 50;
+            basePriority = 50;
+            break;
 
         case "pull_request":
-            return 45;
+            basePriority = 45;
+            break;
 
         case "message":
-            return 40;
+            basePriority = 40;
+            break;
 
         case "issue":
-            return 30;
+            basePriority = 30;
+            break;
 
         case "commit":
-            return 20;
+            basePriority = 20;
+            break;
 
         default:
-            return 0;
+            basePriority = 0;
     }
+    return basePriority + signalBoost;
 }
 
 function unitPriority(
@@ -270,6 +311,26 @@ export function buildAnalysisUnits({
         recordIdSet.add(record.id);
     }
 
+    const releaseRecords = records.filter((record) => record.kind === "release");
+    const nonReleaseRecords = records.filter((record) => record.kind !== "release");
+    const githubRepositories = new Set(
+        records
+            .filter((record) => record.source === "github")
+            .map((record) =>
+                (record.scope?.id ?? record.repository ?? "").toLowerCase()
+            )
+            .filter(Boolean)
+    );
+    const knownCommitShas = records
+        .filter((record) => record.source === "github" && record.kind === "commit")
+        .map((record) => record.externalId.toLowerCase());
+    const referencesByRecord = new Map(
+        records.map((record) => [
+            record.id,
+            extractReferences(record, githubRepositories, knownCommitShas),
+        ])
+    );
+
     // ================================================
     // 2. Initialize Union-Find
     // ================================================
@@ -323,7 +384,7 @@ export function buildAnalysisUnits({
             .map((id) => indexById.get(id))
             .filter(
                 (index): index is number =>
-                    index !== undefined
+                    index !== undefined && records[index].kind !== "release"
             );
 
         if (indexes.length < 2) {
@@ -359,7 +420,9 @@ export function buildAnalysisUnits({
 
         if (
             firstIndex === undefined ||
-            secondIndex === undefined
+            secondIndex === undefined ||
+            records[firstIndex].kind === "release" ||
+            records[secondIndex].kind === "release"
         ) {
             continue;
         }
@@ -376,7 +439,8 @@ export function buildAnalysisUnits({
         EvidenceRecord[]
     >();
 
-    records.forEach((record, index) => {
+    nonReleaseRecords.forEach((record) => {
+        const index = indexById.get(record.id)!;
         const root = find(index);
 
         const group = components.get(root) ?? [];
@@ -385,6 +449,62 @@ export function buildAnalysisUnits({
 
         components.set(root, group);
     });
+
+    const componentPlans = [...components.values()].map((component) => {
+        const componentReferenceOwners = new Map(
+            component.flatMap((record) =>
+                (referencesByRecord.get(record.id) ?? []).map((reference) => [
+                    reference.key,
+                    { record, reference },
+                ] as const)
+            )
+        );
+        const attachedReleases: EvidenceRecord[] = [];
+        const releaseRelationships: AnalysisRelationship[] = [];
+
+        for (const release of releaseRecords) {
+            const sharedReference = (referencesByRecord.get(release.id) ?? [])
+                .map((reference) => ({
+                    reference,
+                    componentMatch: componentReferenceOwners.get(reference.key),
+                }))
+                .find((match) => match.componentMatch !== undefined);
+
+            if (!sharedReference?.componentMatch) continue;
+
+            attachedReleases.push(release);
+            releaseRelationships.push({
+                fromRecordId: release.id,
+                toRecordId: sharedReference.componentMatch.record.id,
+                type: "deterministic",
+                method: "release_reference",
+                reference: sharedReference.reference.value,
+                confidence:
+                    sharedReference.reference.confidence === "high" &&
+                    sharedReference.componentMatch.reference.confidence === "high"
+                        ? "high"
+                        : "medium",
+            });
+        }
+
+        return {
+            records: [...component, ...attachedReleases],
+            releaseRecords: attachedReleases,
+            releaseRelationships,
+        };
+    });
+
+    const matchedReleaseIds = new Set(
+        componentPlans.flatMap((plan) => plan.releaseRecords.map((record) => record.id))
+    );
+    for (const release of releaseRecords) {
+        if (matchedReleaseIds.has(release.id)) continue;
+        componentPlans.push({
+            records: [release],
+            releaseRecords: [release],
+            releaseRelationships: [],
+        });
+    }
 
     // ================================================
     // 6. Build analysis units
@@ -395,7 +515,8 @@ export function buildAnalysisUnits({
         sourceRecords: EvidenceRecord[];
     }> = [];
 
-    for (const component of components.values()) {
+    for (const componentPlan of componentPlans) {
+        const component = componentPlan.records;
 
         const ids = new Set(
             component.map((record) => record.id)
@@ -447,6 +568,10 @@ export function buildAnalysisUnits({
                     confidence: edge.confidence,
                 });
             }
+        }
+
+        for (const relationship of componentPlan.releaseRelationships) {
+            addRelationship(relationship);
         }
 
         // ----------------------------------------------
@@ -525,14 +650,36 @@ export function buildAnalysisUnits({
         // 6C. Select evidence records for the LLM
         // ----------------------------------------------
 
-        const selectedRecords = [...component]
+        const prioritizedRecords = [...component]
             .sort((a, b) => {
                 return (
                     recordPriority(b) -
                     recordPriority(a)
                 );
-            })
-            .slice(0, MAX_RECORDS_PER_UNIT);
+            });
+
+        const selectedRecords = componentPlan.releaseRecords.slice(0, MAX_RECORDS_PER_UNIT);
+        const selectedRecordIds = new Set(selectedRecords.map((record) => record.id));
+        const sourceDiverseRecords = new Map<string, EvidenceRecord>();
+        for (const record of prioritizedRecords) {
+            if (!selectedRecordIds.has(record.id) && !sourceDiverseRecords.has(record.source)) {
+                sourceDiverseRecords.set(record.source, record);
+            }
+        }
+        for (const record of [...sourceDiverseRecords.values()]
+            .sort((a, b) => recordPriority(b) - recordPriority(a))
+        ) {
+            if (selectedRecords.length >= MAX_RECORDS_PER_UNIT) break;
+            selectedRecords.push(record);
+            selectedRecordIds.add(record.id);
+        }
+        for (const record of prioritizedRecords) {
+            if (selectedRecords.length >= MAX_RECORDS_PER_UNIT) break;
+            if (!selectedRecordIds.has(record.id)) {
+                selectedRecords.push(record);
+                selectedRecordIds.add(record.id);
+            }
+        }
 
         const recordIds = component.map(
             (record) => record.id

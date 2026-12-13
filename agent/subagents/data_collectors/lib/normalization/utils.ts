@@ -66,6 +66,7 @@ export function emptyTimestamps(): EvidenceTimestamps {
     mergedAt: null,
     authoredAt: null,
     committedAt: null,
+    publishedAt: null,
   };
 }
 

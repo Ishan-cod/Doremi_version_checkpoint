@@ -114,6 +114,10 @@ export function correlateEvidence(
         const firstRecord = records[first.index];
         const secondRecord = records[second.index];
 
+        if (firstRecord.kind === "release" || secondRecord.kind === "release") {
+          continue;
+        }
+
         // This phase only handles cross-source relationships.
         if (firstRecord.source === secondRecord.source) {
           continue;

@@ -7,25 +7,35 @@ const optionalEnv = (name: string): string | undefined =>
   }).process?.env?.[name];
 
 const githubRepo = optionalEnv("GITHUB_REPO");
+const slackChannel = optionalEnv("SLACK_CHANNEL");
+const jiraProjectKey = optionalEnv("JIRA_PROJECT_KEY");
+
+const configuredSources = [
+  githubRepo ? `GitHub repository: ${githubRepo}` : undefined,
+  slackChannel ? `Slack channel: ${slackChannel}` : undefined,
+  jiraProjectKey ? `Jira project key: ${jiraProjectKey}` : undefined,
+].filter((source): source is string => Boolean(source));
+
+const sourceInstructions = configuredSources.length > 0
+  ? `Configured sources:\n${configuredSources.map((source) => `- ${source}`).join("\n")}`
+  : "No source identifiers are configured. Ask the user for the GitHub repository, Slack channel, and/or Jira project key needed for the analysis before calling the tool.";
 
 export default defineSchedule({
-  cron: "0 6 * * 4",
+  cron: "0 16 * * 4",
   timezone: "Asia/Kolkata",
 
   content: `
-    Create a GitHub release report for the previous 7 days.
+    Analyze product changes from the previous 7 days.
 
-    Calculate the date range at execution time:
-    - endDate: Today's date in Asia/Kolkata.
-    - startDate: Exactly 7 days before endDate.
+    At execution time, set until to the current time and since to exactly
+    seven days earlier. Use full ISO 8601 timestamps with the Asia/Kolkata
+    offset (+05:30), for example YYYY-MM-DDTHH:mm:ss+05:30.
 
-    Format both dates as YYYY-MM-DD.
+    ${sourceInstructions}
 
-    GitHub repository: ${githubRepo ?? "OWNER/REPO"}
-
-    Analyze commits, pull requests, releases and other
-    relevant repository activity within this date range.
-    
-    Generate a structured release report.
+    When at least one source is configured, call run_release_analysis with
+    the since and until timestamps and only configured source fields:
+    github.repository, slack.channelName, and/or jira.projectKey. If none are
+    configured, ask for the missing source identifiers instead of calling it.
   `,
 });

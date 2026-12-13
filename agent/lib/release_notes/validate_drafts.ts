@@ -11,16 +11,43 @@ export interface ReleaseNoteDraft {
 }
 
 const MAX_DRAFTS = 30;
-const MAX_TITLE_LENGTH = 120;
-const MAX_BODY_LENGTH = 700;
+const MAX_TITLE_LENGTH = 140;
+const MAX_BODY_LENGTH = 1_200;
 const MAX_EVIDENCE_IDS_PER_DRAFT = 12;
 const MAX_WARNINGS = 20;
 const MAX_WARNING_LENGTH = 300;
+
+export function truncateCleanly(text: string, maxLength: number): string {
+    if (text.length <= maxLength) return text;
+
+    const minimumSentenceBoundary = Math.ceil(maxLength * 0.6);
+    const sentenceBoundaryPattern = /[.!?](?=\s|$)|\n/g;
+    let sentenceEnd = -1;
+    let match: RegExpExecArray | null;
+
+    while ((match = sentenceBoundaryPattern.exec(text)) !== null) {
+        const end = match[0] === "\n" ? match.index : match.index + 1;
+        if (end > maxLength) break;
+        if (end >= minimumSentenceBoundary) sentenceEnd = end;
+    }
+
+    if (sentenceEnd >= 0) {
+        return text.slice(0, sentenceEnd).trimEnd();
+    }
+
+    const wordBoundary = Math.max(
+        text.lastIndexOf(" ", maxLength - 1),
+        text.lastIndexOf("\n", maxLength - 1)
+    );
+    const end = wordBoundary > 0 ? wordBoundary : maxLength - 1;
+    return `${text.slice(0, end).trimEnd()}…`;
+}
 
 export function validateReleaseNoteDrafts(
     approvedAssessments: ProductChangeAssessment[],
     drafts: ReleaseNoteDraft[],
     audience?: ReleaseAudience,
+    truncationWarnings: string[] = [],
 ): ReleaseNoteDraft[] {
     if (drafts.length > MAX_DRAFTS) {
         throw new Error(`Writer returned more than ${MAX_DRAFTS} drafts.`);
@@ -41,12 +68,26 @@ export function validateReleaseNoteDrafts(
 
     const seenUnitIds = new Set<string>();
 
-    const boundedDrafts = drafts.map((draft) => ({
-        ...draft,
-        title: draft.title.slice(0, MAX_TITLE_LENGTH),
-        body: draft.body.slice(0, MAX_BODY_LENGTH),
-        evidenceRecordIds: [...new Set(draft.evidenceRecordIds)].slice(0, MAX_EVIDENCE_IDS_PER_DRAFT),
-    }));
+    const boundedDrafts = drafts.map((draft) => {
+        const title = truncateCleanly(draft.title, MAX_TITLE_LENGTH);
+        const body = truncateCleanly(draft.body, MAX_BODY_LENGTH);
+        if (title.length < draft.title.length) {
+            truncationWarnings.push(
+                `Draft ${draft.unitId} title was shortened to ${MAX_TITLE_LENGTH} characters.`
+            );
+        }
+        if (body.length < draft.body.length) {
+            truncationWarnings.push(
+                `Draft ${draft.unitId} body was shortened to ${MAX_BODY_LENGTH} characters at a sentence or word boundary.`
+            );
+        }
+        return {
+            ...draft,
+            title,
+            body,
+            evidenceRecordIds: [...new Set(draft.evidenceRecordIds)].slice(0, MAX_EVIDENCE_IDS_PER_DRAFT),
+        };
+    });
 
     for (const draft of boundedDrafts) {
         const assessment = assessmentMap.get(draft.unitId);

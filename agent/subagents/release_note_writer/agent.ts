@@ -14,7 +14,7 @@ export default defineAgent({
 `,
 
   model: model,
-  modelContextWindowTokens: 8192,
+  modelContextWindowTokens: 128_000,
   defaultTools: false,
 
   tool: false,

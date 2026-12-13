@@ -132,7 +132,7 @@ export async function collectJiraProject({
   since,
   until,
   maxPages = 5,
-  maxDetailedIssues = 10,
+  maxDetailedIssues = 15,
 }: {
   projectKey: string;
   since: string;

@@ -12,6 +12,7 @@ import {
 import { normalizePullRequests } from "./pull_requests";
 import { normalizeCommits } from "./commits";
 import { normalizeIssues } from "./issues";
+import { normalizeReleases } from "./releases";
 
 export function normalizeGitHubCollection(
   input: Record<string, unknown>
@@ -22,6 +23,7 @@ export function normalizeGitHubCollection(
   const prData = asObject(input.pullRequests);
   const commitData = asObject(input.commits);
   const issueData = asObject(input.issues);
+  const releaseData = asObject(input.releases);
 
   const collection = asObject(input.collection);
 
@@ -50,10 +52,19 @@ export function normalizeGitHubCollection(
     collectedAt
   );
 
+  const releaseWarnings: string[] = [];
+  const releases = normalizeReleases(
+    repository,
+    asArray(releaseData.items),
+    collectedAt,
+    releaseWarnings,
+  );
+
   const records: EvidenceRecord[] = [
     ...pullRequests,
     ...commits,
     ...issues,
+    ...releases,
   ];
 
   const warnings = asArray(collection.warnings)
@@ -61,6 +72,7 @@ export function normalizeGitHubCollection(
       (warning): warning is string =>
         typeof warning === "string"
     );
+  warnings.push(...releaseWarnings);
 
   for (const pr of pullRequests) {
     const error = asString(pr.content.enrichmentError);
@@ -95,6 +107,7 @@ export function normalizeGitHubCollection(
       pullRequests: pullRequests.length,
       commits: commits.length,
       issues: issues.length,
+      releases: releases.length,
     },
 
     collection: {

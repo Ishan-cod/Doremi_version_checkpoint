@@ -10,6 +10,7 @@ import { listCommits } from "./commits/list";
 import { listIssues } from "./issues/list";
 import { normalizeGitHubCollection } from "../normalization/github";
 import { getPRFiles } from "./pull_requests/files";
+import { listReleases } from "./releases/list";
 
 async function mapLimit<T, R>(
   items: T[],
@@ -45,8 +46,8 @@ export async function collectGitHubRepository({
   repository,
   since,
   until,
-  maxPages = 1,
-  maxDetailedPullRequests = 5,
+  maxPages = 2,
+  maxDetailedPullRequests = 15,
   includeCodeReviews = false,
   includePRCommits = false,
 }: GitHubCollectionInput) {
@@ -77,12 +78,41 @@ export async function collectGitHubRepository({
   }
 
   // 1. Collect independent listings in parallel.
-  const [repositoryInfo, pullRequests, commits, issues] = await Promise.all([
+  const [repositoryInfo, pullRequests, commits, issues, releasesResult] = await Promise.all([
     getRepository(owner, repo),
     listPullRequests(owner, repo, since, until, maxPages),
     listCommits(owner, repo, since, until, maxPages),
     listIssues(owner, repo, since, maxPages, until),
+    listReleases(owner, repo).then(
+      (result) => ({ result, error: null as string | null }),
+      (error: unknown) => ({
+        result: { items: [], pagesFetched: 0, truncated: false },
+        error: error instanceof Error ? error.message : String(error),
+      })
+    ),
   ]);
+
+  const releases = releasesResult.result.items.filter((release: any) => {
+    if (
+      !release ||
+      typeof release !== "object" ||
+      typeof release.tag_name !== "string" ||
+      release.tag_name.trim().length === 0
+    ) {
+      warnings.push("Skipped malformed GitHub release without a tag name.");
+      return false;
+    }
+    if (typeof release.published_at !== "string" || !release.published_at.trim()) return true;
+    const published = Date.parse(release.published_at);
+    if (!Number.isFinite(published)) return true;
+    return published >= start && published <= end;
+  });
+  if (releasesResult.error) {
+    warnings.push(`GitHub Releases could not be collected: ${releasesResult.error}`);
+  }
+  if (releasesResult.result.truncated) {
+    warnings.push("GitHub Releases listing is capped at the latest 10 releases.");
+  }
 
   // 2. Prioritize merged PRs (most relevant to release notes) before slicing.
   const prioritizedPRs = [...pullRequests.items].sort((a: any, b: any) => {
@@ -184,6 +214,15 @@ export async function collectGitHubRepository({
       pagination: {
         pagesFetched: issues.pagesFetched,
         truncated: issues.truncated,
+      },
+    },
+
+    releases: {
+      total: releases.length,
+      items: releases,
+      pagination: {
+        pagesFetched: releasesResult.result.pagesFetched,
+        truncated: releasesResult.result.truncated,
       },
     },
 

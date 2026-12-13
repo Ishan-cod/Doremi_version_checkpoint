@@ -20,7 +20,10 @@ export interface ReleasePackageDraft {
         | "availability"
         | "customerAction"
         | "confidence"
-    >;
+    > & {
+        humanConfirmedRelease?: boolean;
+        humanConfirmedAvailability?: "all_users" | "plan_limited" | null;
+    };
 }
 
 export interface ReleasePackageInput {
@@ -163,13 +166,16 @@ export function buildReleasePackage(
         }
 
         const heading = [...badges, draft.title].join(" ");
+        const availability = input.audience === "customer"
+            ? draft.metadata.humanConfirmedAvailability ?? draft.metadata.availability
+            : draft.metadata.availability;
         const lines = [
             `## ${heading}`,
             "",
             draft.body,
             "",
             `**Availability:** ${formatAvailability(
-                draft.metadata.availability
+                availability
             )}`,
             `**Customer action:** ${formatCustomerAction(
                 draft.metadata.customerAction
@@ -180,9 +186,7 @@ export function buildReleasePackage(
         if (input.audience === "internal") {
             lines.push(
                 `**Implementation:** ${draft.metadata.implementationStatus}`,
-                `**Release status:** ${formatReleaseStatus(
-                    draft.metadata.releaseStatus
-                )}`,
+                `**Release status:** ${formatReleaseStatus(draft.metadata.releaseStatus)}${draft.metadata.humanConfirmedRelease ? " (PM confirmed live)" : ""}`,
                 `**Customer impact:** ${draft.metadata.customerImpact}`,
                 `**Confidence:** ${draft.metadata.confidence}`,
                 `**Evidence references:** ${draft.evidenceRecordIds.join(", ")}`

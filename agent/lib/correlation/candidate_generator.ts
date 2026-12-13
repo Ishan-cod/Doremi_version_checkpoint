@@ -177,6 +177,8 @@ export function buildCorrelationCandidates(
             const a = prepared[i];
             const b = prepared[j];
 
+            if (a.record.kind === "release" || b.record.kind === "release") continue;
+
             // Only compare different sources.
             if (a.record.source === b.record.source) continue;
 
