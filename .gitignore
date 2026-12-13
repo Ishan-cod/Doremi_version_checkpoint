@@ -1,0 +1,70 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnp
+.pnp.*
+.yarn/*
+
+# Eve, Vercel & Next.js Build / Runtime Outputs
+.eve/
+.vercel/
+**/.vercel/
+.next/
+**/.next/
+out/
+dist/
+build/
+.turbo/
+.cache/
+*.tsbuildinfo
+
+# Environment Variables & Secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# AI Tooling & Editor Configs (currently untracked in your tree)
+.agent/
+.agents/
+.claude/
+.cursor/
+.gemini/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+AGENTS.md
+CLAUDE.md
+
+# Redundant Lockfile (keep pnpm-lock.yaml + pnpm-workspace.yaml)
+package-lock.json
+
+# Local Databases, Logs & Temp Files
+*.db
+*.sqlite
+*.sqlite3
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.swp
+*.swo
+*~
+
+# OS Files
+.DS_Store
+._*
+Thumbs.db
+.vercel
+.env*
+
+node_modules/
+.output/
+.nuxt/
+.vercel/
+.env
+.env.*
+!.env.example

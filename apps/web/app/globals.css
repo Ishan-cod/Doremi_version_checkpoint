@@ -1,0 +1,361 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@source "../node_modules/streamdown/dist/*.js";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* Not inline: font utilities must read the variables so each host's font loader can override them. */
+@theme {
+  --font-sans: "Geist", "Geist Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", "Geist Mono Fallback", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --background: #faf9f6;
+  --foreground: #292823;
+  --card: oklch(1 0 0);
+  --card-foreground: #292823;
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.16 0 0);
+  --primary: oklch(0.19 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.94 0 0);
+  --secondary-foreground: oklch(0.19 0 0);
+  --muted: oklch(0.94 0 0);
+  --muted-foreground: oklch(0.6 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0.19 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.916 0 0);
+  --input: oklch(0.916 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+  }
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  height: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100%;
+  margin: 0;
+  background: var(--background);
+  font-family: var(--font-sans);
+}
+
+.doremi-sidebar {
+  background: #f2f1ed;
+  border-right: 1px solid #e8e6e0;
+  --foreground: #292823;
+  --muted-foreground: #716e67;
+  color: #292823;
+}
+
+.doremi-sidebar .doremi-new-chat,
+.doremi-sidebar .text-muted-foreground {
+  color: #625f58;
+}
+
+.doremi-icon-button {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 0.6rem;
+  color: #6f6c64;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.doremi-icon-button:hover {
+  background: #e9e7e1;
+  color: #292823;
+}
+
+.doremi-new-chat,
+.doremi-history-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.65rem;
+  border-radius: 0.7rem;
+  padding: 0.62rem 0.7rem;
+  text-align: left;
+  font-size: 0.84rem;
+  transition: background 140ms ease;
+}
+
+.doremi-new-chat:hover,
+.doremi-history-item:hover,
+.doremi-history-item[aria-current="page"] {
+  background: #e9e7e1;
+}
+
+.doremi-history-item {
+  margin-bottom: 0.15rem;
+  color: #56544e;
+}
+
+.doremi-topbar {
+  position: relative;
+  z-index: 10;
+  height: 3.5rem;
+  flex: none;
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.doremi-welcome {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1.25rem 11rem;
+}
+
+.doremi-suggestion {
+  border: 1px solid #e7e4dd;
+  border-radius: 999px;
+  background: #fffefa;
+  padding: 0.55rem 0.85rem;
+  color: #66635b;
+  font-size: 0.78rem;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.doremi-suggestion:hover {
+  border-color: #d7b6a6;
+  background: #fff8f3;
+  color: #8b4d37;
+}
+
+.doremi-composer-dock {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(to top, var(--background) 78%, color-mix(in srgb, var(--background) 0%, transparent));
+  padding: 1.25rem 0 1rem;
+}
+
+.doremi-composer [data-slot="input-group"] {
+  display: block;
+  overflow: hidden;
+  border: 1px solid #e5e2db;
+  border-radius: 1.25rem;
+  background: #fffefa;
+  box-shadow: 0 8px 32px rgb(48 43 36 / 7%);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.doremi-composer [data-slot="input-group"]:focus-within {
+  border-color: #c8b5a8;
+  box-shadow: 0 8px 32px rgb(48 43 36 / 9%), 0 0 0 3px rgb(191 145 119 / 10%);
+}
+
+.doremi-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 5.2rem;
+  padding: 1rem 1.1rem 0.65rem;
+  color: var(--foreground);
+}
+
+.doremi-composer-toolbar {
+  display: flex;
+  min-height: 2.7rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.65rem 0.55rem;
+}
+
+.doremi-composer-toolbar [type="submit"] {
+  position: static;
+  margin-left: auto;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: #292823;
+  color: white;
+}
+
+.doremi-composer-toolbar [type="submit"]:hover {
+  background: #49473f;
+}
+
+.doremi-attachment {
+  display: flex;
+  max-width: 15rem;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid #e8e5df;
+  border-radius: 0.65rem;
+  background: #f8f7f3;
+  padding: 0.35rem 0.45rem;
+  color: #68655e;
+  font-size: 0.72rem;
+}
+
+.doremi-attachment button {
+  display: grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+}
+
+.doremi-attachment button:hover {
+  background: #e9e5de;
+  color: #292823;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+/*
+ * From shadcn/tailwind.css, for Trace: Radix marks open and closed parts with data-state, and a
+ * running line's title shimmers.
+ */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@property --shimmer-angle {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 20deg;
+}
+
+@property --shimmer-image {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --shimmer-text-fill {
+  syntax: "*";
+  inherits: false;
+}
+
+@theme inline {
+  @keyframes tw-shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+}
+
+@utility shimmer {
+  --_spread: var(--shimmer-spread, calc(3ch + 40px));
+  --_base: currentColor;
+  --_highlight: var(--shimmer-color, oklch(from currentColor l c h / calc(alpha * 0.2)));
+
+  background-image: var(
+    --shimmer-image,
+    linear-gradient(
+      calc(90deg + var(--shimmer-angle)),
+      var(--_base) calc(50% - var(--_spread)),
+      color-mix(in oklch, var(--_highlight), var(--_base) 50%) calc(50% - var(--_spread) * 0.5),
+      var(--_highlight) 50%,
+      color-mix(in oklch, var(--_highlight), var(--_base) 50%) calc(50% + var(--_spread) * 0.5),
+      var(--_base) calc(50% + var(--_spread))
+    )
+  );
+  background-repeat: no-repeat;
+  background-size: calc(200% + var(--_spread) * 2) 100%;
+  background-position: 0 0;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: var(--shimmer-text-fill, transparent);
+  animation: tw-shimmer var(--shimmer-duration, 2s) linear infinite;
+
+  @variant dark {
+    --_highlight: var(
+      --shimmer-color,
+      oklch(from currentColor max(0.8, calc(l + 0.4)) c h / calc(alpha + 0.4))
+    );
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@utility shimmer-none {
+  --shimmer-image: none;
+  --shimmer-text-fill: currentColor;
+}

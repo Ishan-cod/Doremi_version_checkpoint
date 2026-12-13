@@ -1,0 +1,16 @@
+allowBuilds:
+  '@mongodb-js/zstd': true
+  node-liblzma: true
+permissions:
+  ai:
+    skills: true
+  esbuild:
+    build: true
+skills:
+  dirs:
+    - .agent/skills
+    - .agents/skills
+    - .claude/skills
+    - .cursor/skills
+    - .gemini/skills
+    - .github/skills
